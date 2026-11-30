@@ -178,5 +178,5 @@ async function pollLiveStatus() {
   }
 }
 
-setInterval(pollLiveStatus, 2000);
+setInterval(pollLiveStatus, 1000);
 pollLiveStatus();
