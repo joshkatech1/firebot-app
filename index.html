@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Fire-Fighter Robot — Direct Control</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#ff5252">
+
+</head>
+<body>
+  <div class="app">
+    <!-- Top Header -->
+    <div class="header">
+      <h2>🔥 FireBot Direct</h2>
+      <button id="roleBtn" class="role-btn role-pilot" onclick="toggleRole()">Mode: PILOT (Controls ON)</button>
+    </div>
+
+    <!-- Robot IP Address Connection Bar -->
+    <div class="ip-bar">
+      <input type="text" id="robotIpInput" placeholder="Enter Robot IP (e.g. 10.38.169.195)">
+      <button onclick="saveAndConnect()">Connect</button>
+    </div>
+
+    <!-- Live Status Badges -->
+    <div class="status-bar">
+      <div id="fireBadge" class="badge">Not Connected</div>
+      <div id="pumpBadge" class="badge">Pump: --</div>
+    </div>
+
+    <!-- Live Field Camera -->
+    <div class="video-box">
+      <span class="overlay-tag">● LIVE STREAM</span>
+      <img id="liveImg" alt="Enter Robot IP above and tap Connect...">
+    </div>
+    <div class="sync-info" id="syncText">Waiting for IP address...</div>
+
+    <!-- Pilot Controls -->
+    <div class="card" id="pilotPanel">
+      <div class="dpad">
+        <div></div>
+        <button class="drive-btn" ontouchstart="sendDrive('F')" ontouchend="sendDrive('S')" onmousedown="sendDrive('F')" onmouseup="sendDrive('S')">▲ FWD</button>
+        <div></div>
+        <button class="drive-btn" ontouchstart="sendDrive('L')" ontouchend="sendDrive('S')" onmousedown="sendDrive('L')" onmouseup="sendDrive('S')">◀ LEFT</button>
+        <button class="stop-btn" onclick="sendDrive('S')">■ STOP</button>
+        <button class="drive-btn" ontouchstart="sendDrive('R')" ontouchend="sendDrive('S')" onmousedown="sendDrive('R')" onmouseup="sendDrive('S')">RIGHT ▶</button>
+        <div></div>
+        <button class="drive-btn" ontouchstart="sendDrive('B')" ontouchend="sendDrive('S')" onmousedown="sendDrive('B')" onmouseup="sendDrive('S')">▼ REV</button>
+        <div></div>
+      </div>
+
+      <div class="slider-box">
+        <label>Nozzle Aim Angle: <strong id="servoVal">90</strong>°</label>
+        <input type="range" min="30" max="150" value="90" oninput="document.getElementById('servoVal').innerText=this.value; sendApi('/servo?ang=' + this.value)">
+      </div>
+
+      <div class="btn-grid">
+        <button id="modeBtn" class="action-btn btn-auto" onclick="sendApi('/toggleMode')">Fire Mode: AUTO</button>
+        <button id="pumpBtn" class="action-btn btn-pump" onclick="sendApi('/togglePump')">💧 Pump: OFF</button>
+      </div>
+    </div>
+
+    <!-- Universal Action Buttons -->
+    <div class="card">
+      <div class="btn-grid">
+        <button class="action-btn btn-capture" onclick="captureAndSaveEvent()">📸 Capture &amp; Save Event Photo</button>
+        <button id="sirenBtn" class="action-btn btn-siren" onclick="armSiren()">🔇 Tap to Enable Fire Siren Alert</button>
+      </div>
+    </div>
+
+    <!-- Captured Events Log -->
+    <div class="card gallery">
+      <h3>📁 Captured Field Events (Session Log)</h3>
+      <div class="event-list" id="eventList">
+        <div class="empty-msg">No snapshots captured yet.</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+  <script>
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js");
+  }
+  </script>
+
+</body>
+</html>
