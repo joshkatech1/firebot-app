@@ -1,5 +1,4 @@
-const BROKER_URL = "wss://broker.emqx.io:8084/mqtt";
-const BROKER_URL  = "wss://://hivemq.com";
+const BROKER_URL  = "wss://broker.emqx.io:8084/mqtt";
 const TOPIC_CMD   = "joshkatech/firebot9921/cmd";
 const TOPIC_LIVE  = "joshkatech/firebot9921/live";
 
@@ -14,7 +13,6 @@ let sirenArmed = false;
 let sirenPlaying = false;
 let firstCapture = true;
 
-// Connect to Global HiveMQ Broker over Secure WebSockets
 const client = mqtt.connect(BROKER_URL, {
   clientId: "WebApp_FireBot_" + Math.random().toString(16).substr(2, 6),
   clean: true,
@@ -22,9 +20,22 @@ const client = mqtt.connect(BROKER_URL, {
 });
 
 client.on("connect", () => {
-  document.getElementById("syncText").innerText = "Connected to Global Cloud! Waiting for robot...";
-  document.getElementById("connTag").innerText = "● CLOUD ONLINE";
+  document.getElementById("syncText").innerText = "Broker Connected! Waiting for robot...";
+  document.getElementById("connTag").innerText = "● EMQX ONLINE";
+  document.getElementById("connTag").style.color = "#00e676";
   client.subscribe(TOPIC_LIVE);
+});
+
+client.on("error", (err) => {
+  document.getElementById("syncText").innerText = "Broker Error: " + err.message;
+  document.getElementById("connTag").innerText = "● ERROR";
+  document.getElementById("connTag").style.color = "#ff5252";
+});
+
+client.on("offline", () => {
+  document.getElementById("syncText").innerText = "Broker Offline - Reconnecting...";
+  document.getElementById("connTag").innerText = "● OFFLINE";
+  document.getElementById("connTag").style.color = "#ff5252";
 });
 
 client.on("message", (topic, message) => {
@@ -76,8 +87,13 @@ function toggleRole() {
 }
 
 function sendCommand(payloadObj) {
-  if (!isPilot || !client.connected) return;
+  if (!isPilot) return;
+  if (!client.connected) {
+    document.getElementById("syncText").innerText = "Cannot send command - Broker not connected!";
+    return;
+  }
   client.publish(TOPIC_CMD, JSON.stringify(payloadObj));
+  document.getElementById("syncText").innerText = "Sent: " + JSON.stringify(payloadObj);
 }
 
 function sendDrive(direction) {
