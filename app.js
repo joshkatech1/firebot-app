@@ -1,3 +1,4 @@
+const BROKER_URL = "wss://broker.emqx.io:8084/mqtt";
 const BROKER_URL  = "wss://://hivemq.com";
 const TOPIC_CMD   = "joshkatech/firebot9921/cmd";
 const TOPIC_LIVE  = "joshkatech/firebot9921/live";
