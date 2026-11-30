@@ -1,4 +1,4 @@
-const BASE_URL = "https://firebaseio.com";
+const BASE_URL = "https://firefighterrobot-default-rtdb.firebaseio.com";
 const LIVE_URL = BASE_URL + "/robot_live.json";
 const CMD_URL  = BASE_URL + "/robot_cmd.json";
 
