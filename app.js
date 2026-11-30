@@ -1,6 +1,6 @@
-const BROKER_URL  = "wss://broker.emqx.io:8084/mqtt";
-const TOPIC_CMD   = "joshkatech/firebot9921/cmd";
-const TOPIC_LIVE  = "joshkatech/firebot9921/live";
+const WS_URL     = "wss://test.mosquitto.org:8081/mqtt";
+const TOPIC_CMD  = "joshkatech/firebot9921/cmd";
+const TOPIC_LIVE = "joshkatech/firebot9921/live";
 
 let isPilot = true;
 let currentAuto = true;
@@ -12,74 +12,137 @@ let audioCtx = null;
 let sirenArmed = false;
 let sirenPlaying = false;
 let firstCapture = true;
-let client = null;
+let ws = null;
+let mqttReady = false;
+let pingTimer = null;
 
-window.onload = function() {
-  if (typeof mqtt === "undefined") {
-    document.getElementById("syncText").innerText = "ERROR: MQTT library failed to load. Check internet connection.";
-    document.getElementById("connTag").innerText = "● LIB ERROR";
-    return;
-  }
+// ==========================================
+// BUILT-IN ZERO-CDN MQTT WEBSOCKET ENGINE
+// ==========================================
+function encodeVarLen(len) {
+  const bytes = [];
+  do {
+    let digit = len % 128;
+    len = Math.floor(len / 128);
+    if (len > 0) digit |= 0x80;
+    bytes.push(digit);
+  } while (len > 0);
+  return bytes;
+}
 
-  document.getElementById("syncText").innerText = "Connecting to EMQX Cloud...";
-  client = mqtt.connect(BROKER_URL, {
-    clientId: "WebApp_FireBot_" + Math.random().toString(16).substr(2, 6),
-    clean: true,
-    reconnectPeriod: 2000
-  });
+function encodeStr(str) {
+  const enc = new TextEncoder().encode(str);
+  return [(enc.length >> 8) & 0xff, enc.length & 0xff, ...enc];
+}
 
-  client.on("connect", () => {
-    document.getElementById("syncText").innerText = "Cloud Connected! Waiting for robot frame...";
-    document.getElementById("connTag").innerText = "● EMQX ONLINE";
-    document.getElementById("connTag").style.color = "#00e676";
-    document.getElementById("fireBadge").innerText = "Waiting for Robot...";
-    client.subscribe(TOPIC_LIVE);
-  });
+function connectCloud() {
+  document.getElementById("syncText").innerText = "Connecting to Global Cloud...";
+  ws = new WebSocket(WS_URL, "mqtt");
+  ws.binaryType = "arraybuffer";
 
-  client.on("error", (err) => {
-    document.getElementById("syncText").innerText = "Broker Error: " + err.message;
-    document.getElementById("connTag").innerText = "● ERROR";
-    document.getElementById("connTag").style.color = "#ff5252";
-  });
+  ws.onopen = () => {
+    const clientId = "WebFire_" + Math.random().toString(16).slice(2, 8);
+    const payload = [0x00, 0x04, 77, 81, 84, 84, 0x04, 0x02, 0x00, 60, ...encodeStr(clientId)];
+    ws.send(new Uint8Array([0x10, ...encodeVarLen(payload.length), ...payload]));
+  };
 
-  client.on("close", () => {
-    document.getElementById("syncText").innerText = "Connection closed - Retrying...";
-    document.getElementById("connTag").innerText = "● RETRYING";
-  });
+  ws.onmessage = (evt) => {
+    const buf = new Uint8Array(evt.data);
+    const type = buf[0] >> 4;
 
-  client.on("message", (topic, message) => {
-    if (topic === TOPIC_LIVE) {
-      try {
-        const data = JSON.parse(message.toString());
-        if (data.image) document.getElementById("liveImg").src = data.image;
+    // CONNACK (Broker accepted connection)
+    if (type === 2) {
+      mqttReady = true;
+      document.getElementById("syncText").innerText = "Cloud Connected! Waiting for robot...";
+      document.getElementById("connTag").innerText = "● CLOUD ONLINE";
+      document.getElementById("connTag").style.color = "#00e676";
+      document.getElementById("fireBadge").innerText = "Waiting for Robot...";
 
-        currentFire = !!data.fire;
-        currentSector = data.sector || "None";
-        currentPump = !!data.pump;
-        currentAuto = !!data.auto;
+      // Subscribe to live camera topic
+      const subPayload = [0x00, 0x01, ...encodeStr(TOPIC_LIVE), 0x00];
+      ws.send(new Uint8Array([0x82, ...encodeVarLen(subPayload.length), ...subPayload]));
 
-        const fBadge = document.getElementById("fireBadge");
-        if (currentFire) {
-          fBadge.innerText = "🚨 FIRE (" + currentSector + ")";
-          fBadge.className = "badge fire-active";
-          playSiren();
-        } else {
-          fBadge.innerText = "✅ AREA CLEAR";
-          fBadge.className = "badge area-safe";
-        }
-
-        const pBadge = document.getElementById("pumpBadge");
-        pBadge.innerText = currentPump ? "💧 PUMP: ON" : "💧 PUMP: OFF";
-        pBadge.style.background = currentPump ? "#d35400" : "#1e232d";
-
-        updateControlButtons();
-        document.getElementById("syncText").innerText = "Live Feed Synced: " + new Date().toLocaleTimeString();
-      } catch (e) {
-        document.getElementById("syncText").innerText = "Data Error: " + e.message;
-      }
+      // Keep connection alive every 25s
+      if (pingTimer) clearInterval(pingTimer);
+      pingTimer = setInterval(() => {
+        if (ws && ws.readyState === 1) ws.send(new Uint8Array([0xC0, 0x00]));
+      }, 25000);
     }
-  });
-};
+
+    // PUBLISH (Incoming live camera & sensor packet from robot)
+    if (type === 3) {
+      let idx = 1, mult = 1, remLen = 0, byte;
+      do {
+        byte = buf[idx++];
+        remLen += (byte & 127) * mult;
+        mult *= 128;
+      } while ((byte & 128) !== 0);
+
+      const topicLen = (buf[idx] << 8) | buf[idx + 1];
+      idx += 2 + topicLen;
+      if ((buf[0] & 0x06) > 0) idx += 2; // Skip packet ID if QoS > 0
+
+      const msgStr = new TextDecoder().decode(buf.slice(idx));
+      handleRobotData(msgStr);
+    }
+  };
+
+  ws.onclose = () => {
+    mqttReady = false;
+    document.getElementById("connTag").innerText = "● RECONNECTING";
+    document.getElementById("connTag").style.color = "#ff5252";
+    document.getElementById("syncText").innerText = "Cloud disconnected - retrying in 3s...";
+    setTimeout(connectCloud, 3000);
+  };
+
+  ws.onerror = () => {
+    document.getElementById("syncText").innerText = "Network error - check phone mobile data";
+  };
+}
+
+function mqttPublish(topic, text) {
+  if (!ws || ws.readyState !== 1 || !mqttReady) return false;
+  const msgBytes = new TextEncoder().encode(text);
+  const payload = [...encodeStr(topic), ...msgBytes];
+  ws.send(new Uint8Array([0x30, ...encodeVarLen(payload.length), ...payload]));
+  return true;
+}
+
+window.onload = connectCloud;
+
+// ==========================================
+// ROBOT UI & CONTROL LOGIC
+// ==========================================
+function handleRobotData(rawJson) {
+  try {
+    const data = JSON.parse(rawJson);
+    if (data.image) document.getElementById("liveImg").src = data.image;
+
+    currentFire = !!data.fire;
+    currentSector = data.sector || "None";
+    currentPump = !!data.pump;
+    currentAuto = !!data.auto;
+
+    const fBadge = document.getElementById("fireBadge");
+    if (currentFire) {
+      fBadge.innerText = "🚨 FIRE (" + currentSector + ")";
+      fBadge.className = "badge fire-active";
+      playSiren();
+    } else {
+      fBadge.innerText = "✅ AREA CLEAR";
+      fBadge.className = "badge area-safe";
+    }
+
+    const pBadge = document.getElementById("pumpBadge");
+    pBadge.innerText = currentPump ? "💧 PUMP: ON" : "💧 PUMP: OFF";
+    pBadge.style.background = currentPump ? "#d35400" : "#1e232d";
+
+    updateControlButtons();
+    document.getElementById("syncText").innerText = "Live Feed Synced: " + new Date().toLocaleTimeString();
+  } catch (e) {
+    console.error("JSON error:", e);
+  }
+}
 
 function toggleRole() {
   isPilot = !isPilot;
@@ -98,17 +161,15 @@ function toggleRole() {
 
 function sendCommand(payloadObj) {
   if (!isPilot) return;
-  if (!client || !client.connected) {
-    alert("App is not connected to EMQX Cloud yet! Check status below video.");
-    return;
+  const str = JSON.stringify(payloadObj);
+  if (mqttPublish(TOPIC_CMD, str)) {
+    document.getElementById("syncText").innerText = "Sent: " + str;
+  } else {
+    document.getElementById("syncText").innerText = "Not connected yet - check mobile data";
   }
-  client.publish(TOPIC_CMD, JSON.stringify(payloadObj));
-  document.getElementById("syncText").innerText = "Command Sent: " + JSON.stringify(payloadObj);
 }
 
-function sendDrive(direction) {
-  sendCommand({ dir: direction });
-}
+function sendDrive(direction) { sendCommand({ dir: direction }); }
 
 function toggleAutoMode() {
   currentAuto = !currentAuto;
@@ -171,7 +232,6 @@ function captureAndSaveEvent() {
     alert("Waiting for camera image from robot...");
     return;
   }
-
   const now = new Date();
   const stamp = now.toLocaleTimeString();
   const fileTag = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -185,10 +245,7 @@ function captureAndSaveEvent() {
   document.body.removeChild(link);
 
   const list = document.getElementById("eventList");
-  if (firstCapture) {
-    list.innerHTML = "";
-    firstCapture = false;
-  }
+  if (firstCapture) { list.innerHTML = ""; firstCapture = false; }
   const item = document.createElement("div");
   item.className = "event-item";
   item.innerHTML = `<img src="${img.src}"><div><strong>${statusLabel}</strong></div><div class="event-time">${stamp}</div>`;
