@@ -3,29 +3,28 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>FireBot Global v2.1</title>
+  <title>FireBot Global v3.0</title>
   <link rel="stylesheet" href="style.css">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#ff5252">
-  <script src="https://jsdelivr.net"></script>
 </head>
 <body>
   <div class="app">
     <div class="header">
-      <h2>🔥 FireBot <small style="font-size:11px;color:#aaa;">v2.1</small></h2>
+      <h2>🔥 FireBot <small style="font-size:11px;color:#aaa;">v3.0</small></h2>
       <button id="roleBtn" class="role-btn role-pilot" onclick="toggleRole()">Mode: PILOT (Controls ON)</button>
     </div>
 
     <div class="status-bar">
-      <div id="fireBadge" class="badge">Initializing App...</div>
+      <div id="fireBadge" class="badge">Connecting Cloud...</div>
       <div id="pumpBadge" class="badge">Pump: --</div>
     </div>
 
     <div class="video-box">
-      <span class="overlay-tag" id="connTag">● STARTING...</span>
+      <span class="overlay-tag" id="connTag">● CONNECTING...</span>
       <img id="liveImg" alt="Waiting for robot camera feed...">
     </div>
-    <div class="sync-info" id="syncText">Loading MQTT driver...</div>
+    <div class="sync-info" id="syncText">Starting built-in cloud driver...</div>
 
     <div class="card" id="pilotPanel">
       <div class="dpad">
@@ -66,6 +65,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=2.1"></script>
+  <script src="app.js?v=3.0"></script>
 </body>
 </html>
