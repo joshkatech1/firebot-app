@@ -12,64 +12,74 @@ let audioCtx = null;
 let sirenArmed = false;
 let sirenPlaying = false;
 let firstCapture = true;
+let client = null;
 
-const client = mqtt.connect(BROKER_URL, {
-  clientId: "WebApp_FireBot_" + Math.random().toString(16).substr(2, 6),
-  clean: true,
-  reconnectPeriod: 2000
-});
-
-client.on("connect", () => {
-  document.getElementById("syncText").innerText = "Broker Connected! Waiting for robot...";
-  document.getElementById("connTag").innerText = "● EMQX ONLINE";
-  document.getElementById("connTag").style.color = "#00e676";
-  client.subscribe(TOPIC_LIVE);
-});
-
-client.on("error", (err) => {
-  document.getElementById("syncText").innerText = "Broker Error: " + err.message;
-  document.getElementById("connTag").innerText = "● ERROR";
-  document.getElementById("connTag").style.color = "#ff5252";
-});
-
-client.on("offline", () => {
-  document.getElementById("syncText").innerText = "Broker Offline - Reconnecting...";
-  document.getElementById("connTag").innerText = "● OFFLINE";
-  document.getElementById("connTag").style.color = "#ff5252";
-});
-
-client.on("message", (topic, message) => {
-  if (topic === TOPIC_LIVE) {
-    try {
-      const data = JSON.parse(message.toString());
-      if (data.image) document.getElementById("liveImg").src = data.image;
-
-      currentFire = !!data.fire;
-      currentSector = data.sector || "None";
-      currentPump = !!data.pump;
-      currentAuto = !!data.auto;
-
-      const fBadge = document.getElementById("fireBadge");
-      if (currentFire) {
-        fBadge.innerText = "🚨 FIRE (" + currentSector + ")";
-        fBadge.className = "badge fire-active";
-        playSiren();
-      } else {
-        fBadge.innerText = "✅ AREA CLEAR";
-        fBadge.className = "badge area-safe";
-      }
-
-      const pBadge = document.getElementById("pumpBadge");
-      pBadge.innerText = currentPump ? "💧 PUMP: ON" : "💧 PUMP: OFF";
-      pBadge.style.background = currentPump ? "#d35400" : "#1e232d";
-
-      updateControlButtons();
-      document.getElementById("syncText").innerText = "Global Live Sync: " + new Date().toLocaleTimeString();
-    } catch (e) {
-      console.error("Parse error:", e);
-    }
+window.onload = function() {
+  if (typeof mqtt === "undefined") {
+    document.getElementById("syncText").innerText = "ERROR: MQTT library failed to load. Check internet connection.";
+    document.getElementById("connTag").innerText = "● LIB ERROR";
+    return;
   }
-});
+
+  document.getElementById("syncText").innerText = "Connecting to EMQX Cloud...";
+  client = mqtt.connect(BROKER_URL, {
+    clientId: "WebApp_FireBot_" + Math.random().toString(16).substr(2, 6),
+    clean: true,
+    reconnectPeriod: 2000
+  });
+
+  client.on("connect", () => {
+    document.getElementById("syncText").innerText = "Cloud Connected! Waiting for robot frame...";
+    document.getElementById("connTag").innerText = "● EMQX ONLINE";
+    document.getElementById("connTag").style.color = "#00e676";
+    document.getElementById("fireBadge").innerText = "Waiting for Robot...";
+    client.subscribe(TOPIC_LIVE);
+  });
+
+  client.on("error", (err) => {
+    document.getElementById("syncText").innerText = "Broker Error: " + err.message;
+    document.getElementById("connTag").innerText = "● ERROR";
+    document.getElementById("connTag").style.color = "#ff5252";
+  });
+
+  client.on("close", () => {
+    document.getElementById("syncText").innerText = "Connection closed - Retrying...";
+    document.getElementById("connTag").innerText = "● RETRYING";
+  });
+
+  client.on("message", (topic, message) => {
+    if (topic === TOPIC_LIVE) {
+      try {
+        const data = JSON.parse(message.toString());
+        if (data.image) document.getElementById("liveImg").src = data.image;
+
+        currentFire = !!data.fire;
+        currentSector = data.sector || "None";
+        currentPump = !!data.pump;
+        currentAuto = !!data.auto;
+
+        const fBadge = document.getElementById("fireBadge");
+        if (currentFire) {
+          fBadge.innerText = "🚨 FIRE (" + currentSector + ")";
+          fBadge.className = "badge fire-active";
+          playSiren();
+        } else {
+          fBadge.innerText = "✅ AREA CLEAR";
+          fBadge.className = "badge area-safe";
+        }
+
+        const pBadge = document.getElementById("pumpBadge");
+        pBadge.innerText = currentPump ? "💧 PUMP: ON" : "💧 PUMP: OFF";
+        pBadge.style.background = currentPump ? "#d35400" : "#1e232d";
+
+        updateControlButtons();
+        document.getElementById("syncText").innerText = "Live Feed Synced: " + new Date().toLocaleTimeString();
+      } catch (e) {
+        document.getElementById("syncText").innerText = "Data Error: " + e.message;
+      }
+    }
+  });
+};
 
 function toggleRole() {
   isPilot = !isPilot;
@@ -88,12 +98,12 @@ function toggleRole() {
 
 function sendCommand(payloadObj) {
   if (!isPilot) return;
-  if (!client.connected) {
-    document.getElementById("syncText").innerText = "Cannot send command - Broker not connected!";
+  if (!client || !client.connected) {
+    alert("App is not connected to EMQX Cloud yet! Check status below video.");
     return;
   }
   client.publish(TOPIC_CMD, JSON.stringify(payloadObj));
-  document.getElementById("syncText").innerText = "Sent: " + JSON.stringify(payloadObj);
+  document.getElementById("syncText").innerText = "Command Sent: " + JSON.stringify(payloadObj);
 }
 
 function sendDrive(direction) {
