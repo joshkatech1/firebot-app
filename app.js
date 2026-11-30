@@ -1,4 +1,4 @@
-const BASE_URL = "https://firefighterrobot-default-rtdb.firebaseio.com";
+const BASE_URL = "https://firebaseio.com";
 const LIVE_URL = BASE_URL + "/robot_live.json";
 const CMD_URL  = BASE_URL + "/robot_cmd.json";
 
@@ -12,6 +12,7 @@ let audioCtx = null;
 let sirenArmed = false;
 let sirenPlaying = false;
 let firstCapture = true;
+let lastDirSent = "";
 
 function toggleRole() {
   isPilot = !isPilot;
@@ -28,25 +29,22 @@ function toggleRole() {
   }
 }
 
-async function sendCommand(payloadObj) {
+// Fire-and-forget fast command sender (never blocks UI)
+function sendCommand(payloadObj) {
   if (!isPilot) return;
   payloadObj.ts = Date.now();
-  try {
-    const res = await fetch(CMD_URL, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payloadObj)
-    });
-    if (res.ok) {
-      document.getElementById("syncText").innerText = "Command Sent: " + JSON.stringify(payloadObj);
-    }
-  } catch (e) {
-    document.getElementById("syncText").innerText = "Send Error: Check phone internet";
-  }
+  fetch(CMD_URL, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payloadObj)
+  }).catch(() => {});
 }
 
 function sendDrive(direction) {
+  if (direction === lastDirSent && direction !== "S") return;
+  lastDirSent = direction;
   sendCommand({ dir: direction });
+  document.getElementById("syncText").innerText = "Drive: " + direction;
 }
 
 function toggleAutoMode() {
@@ -134,49 +132,57 @@ function captureAndSaveEvent() {
   list.prepend(item);
 }
 
-async function pollLiveStatus() {
-  try {
-    const res = await fetch(LIVE_URL + "?t=" + Date.now());
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    const data = await res.json();
+// ==========================================
+// REAL-TIME PUSH STREAM (ZERO POLLING DELAY)
+// ==========================================
+function startLiveStream() {
+  const evtSource = new EventSource(LIVE_URL);
 
-    document.getElementById("connTag").innerText = "● CLOUD ONLINE";
+  evtSource.onopen = () => {
+    document.getElementById("connTag").innerText = "● REAL-TIME STREAM";
     document.getElementById("connTag").style.color = "#00e676";
+  };
 
-    if (!data) {
-      document.getElementById("syncText").innerText = "Cloud Online! Waiting for robot to power on...";
-      return;
-    }
+  evtSource.addEventListener("put", (e) => {
+    const parsed = JSON.parse(e.data);
+    if (parsed && parsed.data) applyRobotUpdate(parsed.data);
+  });
 
-    if (data.image) document.getElementById("liveImg").src = data.image;
+  evtSource.addEventListener("patch", (e) => {
+    const parsed = JSON.parse(e.data);
+    if (parsed && parsed.data) applyRobotUpdate(parsed.data);
+  });
 
-    currentFire = !!data.fire;
-    currentSector = data.sector || "None";
-    currentPump = !!data.pump;
-    currentAuto = !!data.auto;
-
-    const fBadge = document.getElementById("fireBadge");
-    if (currentFire) {
-      fBadge.innerText = "🚨 FIRE (" + currentSector + ")";
-      fBadge.className = "badge fire-active";
-      playSiren();
-    } else {
-      fBadge.innerText = "✅ AREA CLEAR";
-      fBadge.className = "badge area-safe";
-    }
-
-    const pBadge = document.getElementById("pumpBadge");
-    pBadge.innerText = currentPump ? "💧 PUMP: ON" : "💧 PUMP: OFF";
-    pBadge.style.background = currentPump ? "#d35400" : "#1e232d";
-
-    updateControlButtons();
-    document.getElementById("syncText").innerText = "Global Live Sync: " + new Date().toLocaleTimeString();
-  } catch (err) {
-    document.getElementById("connTag").innerText = "● OFFLINE";
+  evtSource.onerror = () => {
+    document.getElementById("connTag").innerText = "● RECONNECTING";
     document.getElementById("connTag").style.color = "#ff5252";
-    document.getElementById("syncText").innerText = "Connection Error: " + err.message;
-  }
+  };
 }
 
-setInterval(pollLiveStatus, 1000);
-pollLiveStatus();
+function applyRobotUpdate(data) {
+  if (data.image) document.getElementById("liveImg").src = data.image;
+
+  if (typeof data.fire !== "undefined") currentFire = !!data.fire;
+  if (typeof data.sector !== "undefined") currentSector = data.sector || "None";
+  if (typeof data.pump !== "undefined") currentPump = !!data.pump;
+  if (typeof data.auto !== "undefined") currentAuto = !!data.auto;
+
+  const fBadge = document.getElementById("fireBadge");
+  if (currentFire) {
+    fBadge.innerText = "🚨 FIRE (" + currentSector + ")";
+    fBadge.className = "badge fire-active";
+    playSiren();
+  } else {
+    fBadge.innerText = "✅ AREA CLEAR";
+    fBadge.className = "badge area-safe";
+  }
+
+  const pBadge = document.getElementById("pumpBadge");
+  pBadge.innerText = currentPump ? "💧 PUMP: ON" : "💧 PUMP: OFF";
+  pBadge.style.background = currentPump ? "#d35400" : "#1e232d";
+
+  updateControlButtons();
+  document.getElementById("syncText").innerText = "Live Frame: " + new Date().toLocaleTimeString();
+}
+
+startLiveStream();
