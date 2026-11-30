@@ -1,4 +1,7 @@
-let robotIp = localStorage.getItem("firebot_ip") || "10.38.169.195";
+const BROKER_URL  = "wss://://hivemq.com";
+const TOPIC_CMD   = "joshkatech/firebot9921/cmd";
+const TOPIC_LIVE  = "joshkatech/firebot9921/live";
+
 let isPilot = true;
 let currentAuto = true;
 let currentPump = false;
@@ -9,28 +12,52 @@ let audioCtx = null;
 let sirenArmed = false;
 let sirenPlaying = false;
 let firstCapture = true;
-let statusTimer = null;
 
-window.onload = function() {
-  document.getElementById("robotIpInput").value = robotIp;
-  if (robotIp) connectToRobot();
-};
+// Connect to Global HiveMQ Broker over Secure WebSockets
+const client = mqtt.connect(BROKER_URL, {
+  clientId: "WebApp_FireBot_" + Math.random().toString(16).substr(2, 6),
+  clean: true,
+  reconnectPeriod: 2000
+});
 
-function saveAndConnect() {
-  const inputVal = document.getElementById("robotIpInput").value.trim().replace("http://", "").replace("/", "");
-  if (!inputVal) return alert("Please enter the IP address printed in Serial Monitor.");
-  robotIp = inputVal;
-  localStorage.setItem("firebot_ip", robotIp);
-  connectToRobot();
-}
+client.on("connect", () => {
+  document.getElementById("syncText").innerText = "Connected to Global Cloud! Waiting for robot...";
+  document.getElementById("connTag").innerText = "● CLOUD ONLINE";
+  client.subscribe(TOPIC_LIVE);
+});
 
-function connectToRobot() {
-  document.getElementById("liveImg").src = `http://${robotIp}:81/stream`;
-  document.getElementById("syncText").innerText = `Connected directly to http://${robotIp}`;
-  if (statusTimer) clearInterval(statusTimer);
-  statusTimer = setInterval(pollDirectStatus, 1000);
-  pollDirectStatus();
-}
+client.on("message", (topic, message) => {
+  if (topic === TOPIC_LIVE) {
+    try {
+      const data = JSON.parse(message.toString());
+      if (data.image) document.getElementById("liveImg").src = data.image;
+
+      currentFire = !!data.fire;
+      currentSector = data.sector || "None";
+      currentPump = !!data.pump;
+      currentAuto = !!data.auto;
+
+      const fBadge = document.getElementById("fireBadge");
+      if (currentFire) {
+        fBadge.innerText = "🚨 FIRE (" + currentSector + ")";
+        fBadge.className = "badge fire-active";
+        playSiren();
+      } else {
+        fBadge.innerText = "✅ AREA CLEAR";
+        fBadge.className = "badge area-safe";
+      }
+
+      const pBadge = document.getElementById("pumpBadge");
+      pBadge.innerText = currentPump ? "💧 PUMP: ON" : "💧 PUMP: OFF";
+      pBadge.style.background = currentPump ? "#d35400" : "#1e232d";
+
+      updateControlButtons();
+      document.getElementById("syncText").innerText = "Global Live Sync: " + new Date().toLocaleTimeString();
+    } catch (e) {
+      console.error("Parse error:", e);
+    }
+  }
+});
 
 function toggleRole() {
   isPilot = !isPilot;
@@ -47,15 +74,25 @@ function toggleRole() {
   }
 }
 
-function sendApi(endpoint) {
-  if (!isPilot || !robotIp) return;
-  fetch(`http://${robotIp}${endpoint}`)
-    .then(() => pollDirectStatus())
-    .catch(err => console.error("Direct command error:", err));
+function sendCommand(payloadObj) {
+  if (!isPilot || !client.connected) return;
+  client.publish(TOPIC_CMD, JSON.stringify(payloadObj));
 }
 
 function sendDrive(direction) {
-  sendApi(`/move?dir=${direction}`);
+  sendCommand({ dir: direction });
+}
+
+function toggleAutoMode() {
+  currentAuto = !currentAuto;
+  sendCommand({ auto: currentAuto });
+  updateControlButtons();
+}
+
+function togglePump() {
+  currentPump = !currentPump;
+  sendCommand({ pump: currentPump });
+  updateControlButtons();
 }
 
 function updateControlButtons() {
@@ -101,67 +138,32 @@ function playSiren() {
   }, 2200);
 }
 
-async function captureAndSaveEvent() {
-  if (!robotIp) return alert("Connect to robot IP first!");
-  try {
-    const res = await fetch(`http://${robotIp}/capture`);
-    const blob = await res.blob();
-    const imgUrl = URL.createObjectURL(blob);
-
-    const now = new Date();
-    const stamp = now.toLocaleTimeString();
-    const fileTag = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const statusLabel = currentFire ? "FIRE_" + currentSector : "CLEAR";
-
-    const link = document.createElement("a");
-    link.href = imgUrl;
-    link.download = `FireBot_${statusLabel}_${fileTag}.jpg`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
-    const list = document.getElementById("eventList");
-    if (firstCapture) {
-      list.innerHTML = "";
-      firstCapture = false;
-    }
-    const item = document.createElement("div");
-    item.className = "event-item";
-    item.innerHTML = `<img src="${imgUrl}"><div><strong>${statusLabel}</strong></div><div class="event-time">${stamp}</div>`;
-    list.prepend(item);
-  } catch (err) {
-    alert("Could not capture photo. Check Wi-Fi connection to robot.");
+function captureAndSaveEvent() {
+  const img = document.getElementById("liveImg");
+  if (!img.src || !img.src.startsWith("data:image")) {
+    alert("Waiting for camera image from robot...");
+    return;
   }
-}
 
-async function pollDirectStatus() {
-  if (!robotIp) return;
-  try {
-    const res = await fetch(`http://${robotIp}/status`);
-    const data = await res.json();
+  const now = new Date();
+  const stamp = now.toLocaleTimeString();
+  const fileTag = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const statusLabel = currentFire ? "FIRE_" + currentSector : "CLEAR";
 
-    currentFire = !!data.fire;
-    currentSector = data.sector || "None";
-    currentPump = !!data.pump;
-    currentAuto = !!data.auto;
+  const link = document.createElement("a");
+  link.href = img.src;
+  link.download = `FireBot_${statusLabel}_${fileTag}.jpg`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
 
-    const fBadge = document.getElementById("fireBadge");
-    if (currentFire) {
-      fBadge.innerText = "🚨 FIRE (" + currentSector + ")";
-      fBadge.className = "badge fire-active";
-      playSiren();
-    } else {
-      fBadge.innerText = "✅ AREA CLEAR";
-      fBadge.className = "badge area-safe";
-    }
-
-    const pBadge = document.getElementById("pumpBadge");
-    pBadge.innerText = currentPump ? "💧 PUMP: ON" : "💧 PUMP: OFF";
-    pBadge.style.background = currentPump ? "#d35400" : "#1e232d";
-
-    updateControlButtons();
-  } catch (err) {
-    document.getElementById("fireBadge").innerText = "Offline / Check IP";
-    document.getElementById("fireBadge").className = "badge";
+  const list = document.getElementById("eventList");
+  if (firstCapture) {
+    list.innerHTML = "";
+    firstCapture = false;
   }
+  const item = document.createElement("div");
+  item.className = "event-item";
+  item.innerHTML = `<img src="${img.src}"><div><strong>${statusLabel}</strong></div><div class="event-time">${stamp}</div>`;
+  list.prepend(item);
 }
